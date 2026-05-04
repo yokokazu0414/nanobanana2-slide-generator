@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: sans-serif; background: #fff; }
+  #container {
+    position: relative;
+    width: 100%;
+    cursor: default;
+    user-select: none;
+  }
+  #slide-img {
+    width: 100%;
+    display: block;
+  }
+  .handle {
+    position: absolute;
+    left: 0; right: 0;
+    height: 6px;
+    cursor: ns-resize;
+    z-index: 10;
+    transform: translateY(-3px);
+  }
+  .handle-line {
+    position: absolute;
+    left: 0; right: 0;
+    top: 2px;
+    height: 2px;
+    border-top: 3px dashed;
+  }
+  .handle-grip {
+    position: absolute;
+    left: 50%;
+    top: -6px;
+    transform: translateX(-50%);
+    width: 40px;
+    height: 14px;
+    border-radius: 3px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    color: white;
+    font-weight: bold;
+  }
+  #top-handle .handle-line { border-color: #dc1e1e; }
+  #top-handle .handle-grip { background: #dc1e1e; }
+  #bot-handle .handle-line { border-color: #1a7fd4; }
+  #bot-handle .handle-grip { background: #1a7fd4; }
+  #overlay {
+    position: absolute;
+    left: 0; right: 0;
+    background: rgba(220,30,30,0.08);
+    border-left: 2px dashed rgba(220,30,30,0.5);
+    border-right: 2px dashed rgba(220,30,30,0.5);
+    pointer-events: none;
+    z-index: 5;
+  }
+  #info {
+    padding: 6px 8px;
+    font-size: 12px;
+    color: #555;
+    background: #f5f5f5;
+    border-top: 1px solid #ddd;
+  }
+</style>
+</head>
+<body>
+<div id="container">
+  <img id="slide-img" src="" draggable="false">
+  <div id="overlay"></div>
+  <div id="top-handle" class="handle">
+    <div class="handle-line"></div>
+    <div class="handle-grip">上端 ↕</div>
+  </div>
+  <div id="bot-handle" class="handle">
+    <div class="handle-line"></div>
+    <div class="handle-grip">下端 ↕</div>
+  </div>
+</div>
+<div id="info">上端: <span id="top-val">-</span>%　下端: <span id="bot-val">-</span>%　（ドラッグで移動）</div>
+
+<script>
+  // ── Streamlit component protocol ──────────────────────────────
+  const READY_MSG   = {type: "streamlit:componentReady", apiVersion: 1};
+  const RENDER_EVT  = "streamlit:render";
+
+  function setComponentValue(value) {
+    window.parent.postMessage(
+      {type: "streamlit:setComponentValue", value, dataType: "json"},
+      "*"
+    );
+  }
+  function setFrameHeight(h) {
+    window.parent.postMessage({type: "streamlit:setFrameHeight", height: h}, "*");
+  }
+
+  // ── State ─────────────────────────────────────────────────────
+  let topPct = 0.25;
+  let botPct = 0.86;
+  let dragging = null;   // "top" | "bottom" | null
+
+  const container = document.getElementById("container");
+  const imgEl     = document.getElementById("slide-img");
+  const overlay   = document.getElementById("overlay");
+  const topHandle = document.getElementById("top-handle");
+  const botHandle = document.getElementById("bot-handle");
+  const topVal    = document.getElementById("top-val");
+  const botVal    = document.getElementById("bot-val");
+
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+  function updateUI() {
+    const h = container.offsetHeight;
+    topHandle.style.top = (topPct * 100) + "%";
+    botHandle.style.top = (botPct * 100) + "%";
+    overlay.style.top    = (topPct * 100) + "%";
+    overlay.style.bottom = ((1 - botPct) * 100) + "%";
+    topVal.textContent = Math.round(topPct * 100);
+    botVal.textContent = Math.round(botPct * 100);
+  }
+
+  function getPctFromEvent(e) {
+    const rect = container.getBoundingClientRect();
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    return clamp((clientY - rect.top) / rect.height, 0, 1);
+  }
+
+  // Mouse events
+  [topHandle, botHandle].forEach(el => {
+    el.addEventListener("mousedown", e => {
+      dragging = el === topHandle ? "top" : "bottom";
+      e.preventDefault();
+    });
+    el.addEventListener("touchstart", e => {
+      dragging = el === topHandle ? "top" : "bottom";
+      e.preventDefault();
+    }, {passive: false});
+  });
+
+  document.addEventListener("mousemove", e => {
+    if (!dragging) return;
+    const pct = getPctFromEvent(e);
+    if (dragging === "top")    topPct = clamp(pct, 0, botPct - 0.05);
+    if (dragging === "bottom") botPct = clamp(pct, topPct + 0.05, 1);
+    updateUI();
+  });
+
+  document.addEventListener("touchmove", e => {
+    if (!dragging) return;
+    const pct = getPctFromEvent(e);
+    if (dragging === "top")    topPct = clamp(pct, 0, botPct - 0.05);
+    if (dragging === "bottom") botPct = clamp(pct, topPct + 0.05, 1);
+    updateUI();
+    e.preventDefault();
+  }, {passive: false});
+
+  document.addEventListener("mouseup", () => {
+    if (dragging) {
+      setComponentValue({top: Math.round(topPct * 100), bottom: Math.round(botPct * 100)});
+    }
+    dragging = null;
+  });
+
+  document.addEventListener("touchend", () => {
+    if (dragging) {
+      setComponentValue({top: Math.round(topPct * 100), bottom: Math.round(botPct * 100)});
+    }
+    dragging = null;
+  });
+
+  // ── Render handler ────────────────────────────────────────────
+  window.addEventListener("message", e => {
+    if (!e.data || e.data.type !== RENDER_EVT) return;
+    const args = e.data.args || {};
+    if (args.img_b64) {
+      imgEl.onload = () => {
+        updateUI();
+        setFrameHeight(container.offsetHeight + 32);
+      };
+      imgEl.src = "data:image/png;base64," + args.img_b64;
+    }
+    if (args.top_pct !== undefined) topPct = args.top_pct;
+    if (args.bot_pct !== undefined) botPct = args.bot_pct;
+    updateUI();
+  });
+
+  // Readyシグナルを確実に送る
+  function sendReady() {
+    window.parent.postMessage(READY_MSG, "*");
+    setFrameHeight(300);
+  }
+  if (document.readyState === "complete") {
+    sendReady();
+  } else {
+    window.addEventListener("load", sendReady);
+  }
+</script>
+</body>
+</html>
